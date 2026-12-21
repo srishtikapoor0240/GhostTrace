@@ -25,7 +25,7 @@
       <div class="sidebar-bottom">
         <div class="agent-card">
           <div class="agent-card-icon">✳</div>
-          <div><strong>Collector online</strong><small>Demo telemetry active</small></div>
+          <div><strong>Local collector</strong><small>SQLite persistence enabled</small></div>
           <span class="online-dot"></span>
         </div>
         <div class="profile"><div class="avatar">GT</div><div><strong>Local operator</strong><small>Developer access</small></div><span class="profile-menu">···</span></div>
@@ -67,7 +67,10 @@
         <section class="panel telemetry-panel" id="telemetry">
           <div class="panel-heading">
             <div><div class="section-kicker">SIGNAL ANALYSIS</div><h2>Telemetry trends</h2><p>Live readings compared against the normal operating baseline.</p></div>
-            <div class="time-filter"><button class="selected">1H</button><button>6H</button><button>24H</button><button>7D</button></div>
+            <div class="telemetry-filters">
+              <label>APPLICATION<select id="service-select" aria-label="Select monitored application"></select></label>
+              <label>ENDPOINT<select id="endpoint-select" aria-label="Select monitored endpoint"></select></label>
+            </div>
           </div>
           <div class="chart-grid">
             <article class="chart-card">
@@ -89,12 +92,12 @@
             <div id="alerts-list" class="alerts-list"></div>
           </section>
           <section class="panel source-panel" id="sources">
-            <div class="panel-heading compact-heading"><div><div class="section-kicker">INSTRUMENTATION</div><h2>Monitored sources</h2></div><span class="source-count">1 active</span></div>
-            <div class="source-row"><div class="source-symbol">⌘</div><div class="source-info"><strong>GhostTrace demo app</strong><small>Local process · API /api/orders</small></div><span class="source-health"><i></i> Collecting</span></div>
-            <div class="source-meta"><span>COLLECTOR STATUS</span><strong><i></i> Connected</strong></div>
+            <div class="panel-heading compact-heading"><div><div class="section-kicker">INSTRUMENTATION</div><h2>Monitored sources</h2></div><span class="source-count" id="source-count">—</span></div>
+              <div class="source-row"><div class="source-symbol">⌘</div><div class="source-info"><strong id="source-name">—</strong><small id="source-summary">—</small></div><span class="source-health"><i></i> Reporting</span></div>
+              <div class="source-meta"><span>BASELINE STATE</span><strong id="baseline-status">—</strong></div>
             <div class="source-meta"><span>METRICS RECEIVED</span><strong id="sample-count">—</strong></div>
-            <div class="source-meta"><span>BASELINE WINDOW</span><strong>20 recent samples</strong></div>
-            <div class="source-note"><span>i</span> Prototype uses in-memory demo data. Restarting the server clears custom readings.</div>
+              <div class="source-meta"><span>BASELINE WINDOW</span><strong>5 warm-up + 20 stable samples</strong></div>
+              <div class="source-note"><span>i</span> Data persists in local SQLite. The dashboard only lists sources that have sent telemetry.</div>
           </section>
         </div>
         <footer class="footer"><span><i></i> <span id="footer-status">All systems operational</span></span><span>GhostTrace MVP <b>·</b> Local prototype</span></footer>

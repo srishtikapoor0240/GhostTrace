@@ -1,6 +1,8 @@
 const $ = (selector) => document.querySelector(selector);
 const colors = { memory: "#70d6a5", latency: "#82b8ed" };
 let toastTimer;
+let selectedService = null;
+let selectedEndpoint = null;
 
 function showToast(message) {
   const toast = $("#toast");
@@ -15,7 +17,10 @@ function formatTime(timestamp) {
 }
 
 function renderSparkline(element, values, color) {
-  if (!values.length) return;
+  if (!values.length) {
+    element.innerHTML = "";
+    return;
+  }
   const width = 180, height = 50, min = Math.min(...values), max = Math.max(...values);
   const range = max - min || 1;
   const points = values.map((value, index) => {
@@ -72,15 +77,45 @@ function escapeHtml(value) {
 function updateMetric(valueSelector, changeSelector, chartSelector, value, baseline, unit) {
   $(valueSelector).textContent = value == null ? "—" : Number(value).toFixed(1);
   $(chartSelector).textContent = value == null ? "—" : `${Number(value).toFixed(1)} ${unit}`;
-  const change = baseline && baseline.median ? ((value - baseline.median) / baseline.median) * 100 : 0;
-  $(changeSelector).textContent = baseline ? `${change >= 0 ? "+" : ""}${change.toFixed(1)}%` : "warming up";
+  if (!baseline || baseline.state !== "ready" || value == null || !baseline.median) {
+    const status = baseline?.state === "checking_stability" ? "checking stability" : "learning baseline";
+    $(changeSelector).textContent = `${status} (${baseline?.sample_count ?? 0}/${baseline?.required_samples ?? 25})`;
+    return;
+  }
+  const change = ((value - baseline.median) / baseline.median) * 100;
+  $(changeSelector).textContent = `${change >= 0 ? "+" : ""}${change.toFixed(1)}%`;
+}
+
+function updateSelect(select, entries, value, emptyMessage) {
+  select.replaceChildren();
+  const options = entries.length ? entries : [""];
+  for (const entry of options) {
+    const option = document.createElement("option");
+    option.value = entry;
+    option.textContent = entry || emptyMessage;
+    select.append(option);
+  }
+  select.value = value || "";
+  select.disabled = entries.length === 0;
 }
 
 async function loadDashboard() {
   try {
-    const response = await fetch("/api/dashboard", { cache: "no-store" });
+    const query = new URLSearchParams();
+    if (selectedService) query.set("service", selectedService);
+    if (selectedEndpoint) query.set("endpoint", selectedEndpoint);
+    const response = await fetch(`/api/dashboard?${query}`, { cache: "no-store" });
     if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
     const data = await response.json();
+    selectedService = data.selected_service;
+    selectedEndpoint = data.selected_endpoint;
+    updateSelect($("#service-select"), data.sources, selectedService, "No applications reporting");
+    updateSelect($("#endpoint-select"), data.endpoints, selectedEndpoint, "No endpoints yet");
+    $("#source-count").textContent = `${data.sources.length} reporting`;
+    $("#source-name").textContent = selectedService || "No application selected";
+    $("#source-summary").textContent = selectedEndpoint
+      ? `process memory · ${selectedEndpoint}`
+      : "Waiting for telemetry";
     const memory = data.metrics.memory_mb;
     const latency = data.metrics.latency_ms;
     const latestMemory = memory.at(-1)?.value ?? null;
@@ -100,6 +135,10 @@ async function loadDashboard() {
       ? `${data.summary.alert_count} active alert${data.summary.alert_count === 1 ? "" : "s"} need review`
       : "All systems operational";
     $("#sample-count").textContent = `${data.summary.samples} readings`;
+    const memoryState = data.baselines.memory_mb;
+    const latencyState = data.baselines.latency_ms;
+    $("#baseline-status").textContent = `Memory ${memoryState.state.replace("_", " ")} · API ${latencyState.state.replace("_", " ")}`;
+    document.querySelectorAll(".chart-title small")[1].textContent = selectedEndpoint || "no endpoint";
     $("#updated-at").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch (error) {
     showToast(error.message);
@@ -119,12 +158,14 @@ $("#reset-button").addEventListener("click", async () => {
 
 $("#refresh-button").addEventListener("click", loadDashboard);
 $("#view-alerts").addEventListener("click", () => $("#alerts").scrollIntoView({ behavior: "smooth" }));
-document.querySelectorAll(".time-filter button").forEach((button) => {
-  button.addEventListener("click", () => {
-    document.querySelector(".time-filter .selected")?.classList.remove("selected");
-    button.classList.add("selected");
-    showToast("Time-range filtering is a placeholder in this starter model.");
-  });
+$("#service-select").addEventListener("change", (event) => {
+  selectedService = event.target.value || null;
+  selectedEndpoint = null;
+  loadDashboard();
+});
+$("#endpoint-select").addEventListener("change", (event) => {
+  selectedEndpoint = event.target.value || null;
+  loadDashboard();
 });
 
 loadDashboard();

@@ -3,3 +3,6 @@ __pycache__/
 .DS_Store
 .venv/
 venv/
+ghosttrace.db
+ghosttrace.db-shm
+ghosttrace.db-wal
