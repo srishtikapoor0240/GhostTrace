@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import re
 import sqlite3
 import statistics
 import threading
@@ -26,6 +27,34 @@ MAX_SERIES_ROWS = 5000
 DEVIATION_FRACTION = 0.30
 MAX_TRAINING_DRIFT = 0.20
 DEMO_SERVICE = "GhostTrace Demo"
+DEMO_METRICS = {"memory_mb", "memory_peak_mb", "latency_ms", "error_rate_pct"}
+HEARTBEAT_STALE_SECONDS = 30
+
+
+_UUID_SEGMENT = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+    re.IGNORECASE,
+)
+
+
+def normalize_endpoint(endpoint):
+    if not endpoint.startswith("/"):
+        return endpoint
+    endpoint = urlparse(endpoint).path
+    normalized = []
+    for segment in endpoint.split("/"):
+        is_identifier = (
+            segment.isdigit()
+            or bool(_UUID_SEGMENT.fullmatch(segment))
+            or (len(segment) >= 16 and all(char in "0123456789abcdefABCDEF" for char in segment))
+            or (
+                len(segment) >= 8
+                and any(char.isdigit() for char in segment)
+                and all(char.isalnum() or char in "-_" for char in segment)
+            )
+        )
+        normalized.append(":id" if is_identifier else segment)
+    return "/".join(normalized)
 
 
 def utc_now():
@@ -74,8 +103,16 @@ class GhostTraceStore:
             self.connection.execute("PRAGMA journal_mode = WAL")
         self._create_schema()
         self._purge_expired(force=True)
-        if seed_demo and self._metric_count() == 0:
-            self.reset_demo()
+        if seed_demo:
+            demo_metrics = {
+                row["metric"]
+                for row in self.connection.execute(
+                    "SELECT DISTINCT metric FROM metrics WHERE service = ?",
+                    (DEMO_SERVICE,),
+                )
+            }
+            if not DEMO_METRICS.issubset(demo_metrics):
+                self.reset_demo()
 
     def _create_schema(self):
         with self.lock:
@@ -84,6 +121,7 @@ class GhostTraceStore:
                 CREATE TABLE IF NOT EXISTS metrics (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     timestamp TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
                     service TEXT NOT NULL,
                     metric TEXT NOT NULL,
                     value REAL NOT NULL,
@@ -122,16 +160,33 @@ class GhostTraceStore:
                 );
                 CREATE INDEX IF NOT EXISTS alerts_active_idx
                     ON alerts(service, status, started_at);
+                CREATE TABLE IF NOT EXISTS services (
+                    service TEXT PRIMARY KEY,
+                    last_seen TEXT NOT NULL
+                );
                 """
+            )
+            metric_columns = {
+                row["name"]
+                for row in self.connection.execute("PRAGMA table_info(metrics)")
+            }
+            if "received_at" not in metric_columns:
+                self.connection.execute("ALTER TABLE metrics ADD COLUMN received_at TEXT")
+                self.connection.execute(
+                    "UPDATE metrics SET received_at = timestamp WHERE received_at IS NULL"
+                )
+            self.connection.execute(
+                """
+                INSERT OR IGNORE INTO services (service, last_seen)
+                SELECT service, MAX(received_at) FROM metrics
+                WHERE service != ? GROUP BY service
+                """,
+                (DEMO_SERVICE,),
             )
 
     def close(self):
         with self.lock:
             self.connection.close()
-
-    def _metric_count(self):
-        row = self.connection.execute("SELECT COUNT(*) AS count FROM metrics").fetchone()
-        return row["count"]
 
     def _purge_expired(self, force=False):
         now = time.monotonic()
@@ -154,11 +209,12 @@ class GhostTraceStore:
             self.connection.execute(
                 """
                 INSERT INTO metrics
-                    (timestamp, service, metric, value, endpoint, status_code,
+                    (timestamp, received_at, service, metric, value, endpoint, status_code,
                      response_bytes, memory_kind)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    isoformat(now + timedelta(seconds=index * 10)),
                     isoformat(now + timedelta(seconds=index * 10)),
                     DEMO_SERVICE,
                     metric,
@@ -166,7 +222,9 @@ class GhostTraceStore:
                     endpoint,
                     200 if metric == "latency_ms" else None,
                     900 if metric == "latency_ms" else None,
-                    "synthetic" if metric == "memory_mb" else None,
+                    "synthetic"
+                    if metric in ("memory_mb", "memory_peak_mb")
+                    else None,
                 ),
             )
 
@@ -175,14 +233,24 @@ class GhostTraceStore:
             self._purge_expired()
             self.connection.execute("BEGIN IMMEDIATE")
             try:
-                self.connection.execute("DELETE FROM alerts")
-                self.connection.execute("DELETE FROM baselines")
-                self.connection.execute("DELETE FROM metrics")
+                self.connection.execute(
+                    "DELETE FROM alerts WHERE service = ?", (DEMO_SERVICE,)
+                )
+                self.connection.execute(
+                    "DELETE FROM baselines WHERE service = ?", (DEMO_SERVICE,)
+                )
+                self.connection.execute(
+                    "DELETE FROM metrics WHERE service = ?", (DEMO_SERVICE,)
+                )
                 now = utc_now() - timedelta(minutes=5)
                 self._seed_series("memory_mb", "process", 240, 1.4, now)
+                self._seed_series("memory_peak_mb", "process", 270, 1.5, now)
                 self._seed_series("latency_ms", "/api/orders", 120, 1.2, now)
+                self._seed_series("error_rate_pct", "application", 0.5, 0.03, now)
                 self._evaluate_series(DEMO_SERVICE, "memory_mb", "process")
+                self._evaluate_series(DEMO_SERVICE, "memory_peak_mb", "process")
                 self._evaluate_series(DEMO_SERVICE, "latency_ms", "/api/orders")
+                self._evaluate_series(DEMO_SERVICE, "error_rate_pct", "application")
                 self.connection.commit()
             except Exception:
                 self.connection.rollback()
@@ -191,20 +259,37 @@ class GhostTraceStore:
     @staticmethod
     def _validate_record(payload):
         metric = payload.get("metric")
-        if metric not in ("memory_mb", "latency_ms"):
-            raise ValueError("metric must be 'memory_mb' or 'latency_ms'")
+        if metric not in (
+            "memory_mb",
+            "memory_peak_mb",
+            "latency_ms",
+            "error_rate_pct",
+        ):
+            raise ValueError(
+                "metric must be 'memory_mb', 'memory_peak_mb', 'latency_ms', "
+                "or 'error_rate_pct'"
+            )
         value = payload.get("value")
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("value must be a number")
         if not math.isfinite(value) or value < 0:
             raise ValueError("value must be a finite, non-negative number")
-        default_endpoint = "process" if metric == "memory_mb" else "/unknown"
+        if metric == "error_rate_pct" and value > 100:
+            raise ValueError("error_rate_pct must be between 0 and 100")
+        if metric in ("memory_mb", "memory_peak_mb"):
+            default_endpoint = "process"
+        elif metric == "error_rate_pct":
+            default_endpoint = "application"
+        else:
+            default_endpoint = "/unknown"
         endpoint = payload.get("endpoint", default_endpoint)
         if not isinstance(endpoint, str) or not endpoint.strip() or len(endpoint) > 200:
             raise ValueError("endpoint must be a non-empty string of at most 200 characters")
         service = payload.get("service", "manual")
         if not isinstance(service, str) or not service.strip() or len(service) > 100:
             raise ValueError("service must be a non-empty string of at most 100 characters")
+        if service.strip() == DEMO_SERVICE:
+            raise ValueError("service name is reserved for synthetic demo data")
         status_code = payload.get("status_code")
         if status_code is not None and (
             isinstance(status_code, bool)
@@ -224,12 +309,27 @@ class GhostTraceStore:
             not isinstance(memory_kind, str) or len(memory_kind) > 40
         ):
             raise ValueError("memory_kind must be a string of at most 40 characters")
+        timestamp = payload.get("timestamp")
+        if timestamp is None:
+            timestamp = isoformat(utc_now())
+        elif not isinstance(timestamp, str) or len(timestamp) > 64:
+            raise ValueError("timestamp must be an ISO-8601 string")
+        else:
+            try:
+                parsed_timestamp = datetime.fromisoformat(
+                    timestamp.replace("Z", "+00:00")
+                )
+            except ValueError as error:
+                raise ValueError("timestamp must be an ISO-8601 string") from error
+            if parsed_timestamp.tzinfo is None:
+                raise ValueError("timestamp must include a timezone")
+            timestamp = isoformat(parsed_timestamp.astimezone(timezone.utc))
         return {
-            "timestamp": isoformat(utc_now()),
+            "timestamp": timestamp,
             "service": service.strip(),
             "metric": metric,
             "value": round(float(value), 3),
-            "endpoint": endpoint.strip(),
+            "endpoint": normalize_endpoint(endpoint.strip()),
             "status_code": status_code,
             "response_bytes": response_bytes,
             "memory_kind": memory_kind,
@@ -246,6 +346,10 @@ class GhostTraceStore:
                 raise ValueError("each metric must be a JSON object")
             records.append(self._validate_record(payload))
 
+        received_at = isoformat(utc_now())
+        for record in records:
+            record["received_at"] = received_at
+
         with self.lock:
             self._purge_expired()
             self.connection.execute("BEGIN IMMEDIATE")
@@ -254,12 +358,13 @@ class GhostTraceStore:
                     cursor = self.connection.execute(
                         """
                         INSERT INTO metrics
-                            (timestamp, service, metric, value, endpoint, status_code,
+                            (timestamp, received_at, service, metric, value, endpoint, status_code,
                              response_bytes, memory_kind)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             record["timestamp"],
+                            record["received_at"],
                             record["service"],
                             record["metric"],
                             record["value"],
@@ -273,11 +378,35 @@ class GhostTraceStore:
                     self._evaluate_series(
                         record["service"], record["metric"], record["endpoint"]
                     )
+                    self.connection.execute(
+                        """
+                        INSERT INTO services (service, last_seen) VALUES (?, ?)
+                        ON CONFLICT(service) DO UPDATE SET last_seen = excluded.last_seen
+                        """,
+                        (record["service"], received_at),
+                    )
                 self.connection.commit()
             except Exception:
                 self.connection.rollback()
                 raise
         return records
+
+    def heartbeat(self, service):
+        if not isinstance(service, str) or not service.strip() or len(service) > 100:
+            raise ValueError("service must be a non-empty string of at most 100 characters")
+        service = service.strip()
+        if service == DEMO_SERVICE:
+            raise ValueError("demo data cannot send heartbeats")
+        last_seen = isoformat(utc_now())
+        with self.lock:
+            self.connection.execute(
+                """
+                INSERT INTO services (service, last_seen) VALUES (?, ?)
+                ON CONFLICT(service) DO UPDATE SET last_seen = excluded.last_seen
+                """,
+                (service, last_seen),
+            )
+        return {"service": service, "last_seen": last_seen}
 
     def _series_rows(self, service, metric, endpoint):
         rows = self.connection.execute(
@@ -420,9 +549,36 @@ class GhostTraceStore:
             sources = [
                 row["service"]
                 for row in self.connection.execute(
-                    "SELECT DISTINCT service FROM metrics ORDER BY service"
+                    """
+                    SELECT service FROM metrics
+                    UNION
+                    SELECT service FROM services
+                    ORDER BY service
+                    """
                 )
             ]
+            now = utc_now()
+            service_status = {}
+            for row in self.connection.execute(
+                "SELECT service, last_seen FROM services"
+            ):
+                last_seen = row["last_seen"]
+                parsed_last_seen = datetime.fromisoformat(
+                    last_seen.replace("Z", "+00:00")
+                )
+                service_status[row["service"]] = {
+                    "last_seen": last_seen,
+                    "reporting": (
+                        now - parsed_last_seen
+                    ).total_seconds() <= HEARTBEAT_STALE_SECONDS,
+                    "demo": False,
+                }
+            if DEMO_SERVICE in sources:
+                service_status[DEMO_SERVICE] = {
+                    "last_seen": None,
+                    "reporting": False,
+                    "demo": True,
+                }
             selected_service = service if service in sources else (
                 DEMO_SERVICE if DEMO_SERVICE in sources else (sources[0] if sources else None)
             )
@@ -445,82 +601,122 @@ class GhostTraceStore:
             if not selected_service:
                 return {
                     "sources": sources,
+                    "service_status": service_status,
                     "selected_service": None,
                     "endpoints": [],
                     "selected_endpoint": None,
-                    "metrics": {"memory_mb": [], "latency_ms": []},
-                    "baselines": {"memory_mb": self._serialize_baseline(None, 0),
-                                  "latency_ms": self._serialize_baseline(None, 0)},
+                    "metrics": {
+                        "memory_mb": [],
+                        "memory_peak_mb": [],
+                        "latency_ms": [],
+                        "error_rate_pct": [],
+                    },
+                    "baselines": {
+                        metric: self._serialize_baseline(None, 0)
+                        for metric in (
+                            "memory_mb",
+                            "memory_peak_mb",
+                            "latency_ms",
+                            "error_rate_pct",
+                        )
+                    },
                     "alerts": [],
-                    "summary": {"memory_mb": None, "latency_ms": None,
-                                "alert_count": 0, "samples": 0},
+                    "summary": {
+                        "memory_mb": None,
+                        "memory_peak_mb": None,
+                        "latency_ms": None,
+                        "error_rate_pct": None,
+                        "alert_count": 0,
+                        "samples": 0,
+                    },
                 }
 
-            memory_rows = self._series_rows(selected_service, "memory_mb", "process")[-80:]
-            latency_rows = (
-                self._series_rows(selected_service, "latency_ms", selected_endpoint)[-80:]
-                if selected_endpoint else []
-            )
-            memory_baseline_row = self._get_baseline(selected_service, "memory_mb", "process")
-            latency_baseline_row = (
-                self._get_baseline(selected_service, "latency_ms", selected_endpoint)
-                if selected_endpoint else None
-            )
-            memory_count = len(
-                self._series_rows(selected_service, "memory_mb", "process")
-            )
-            latency_count = (
-                len(self._series_rows(selected_service, "latency_ms", selected_endpoint))
-                if selected_endpoint else 0
-            )
-            alerts = self.connection.execute(
-                """
-                SELECT * FROM alerts
-                WHERE service = ? AND status = 'active'
-                ORDER BY started_at DESC LIMIT 50
-                """,
-                (selected_service,),
-            ).fetchall()
+            metric_endpoints = {
+                "memory_mb": "process",
+                "memory_peak_mb": "process",
+                "latency_ms": selected_endpoint,
+                "error_rate_pct": "application",
+            }
+            metrics = {}
+            baselines = {}
+            for metric, series_endpoint in metric_endpoints.items():
+                rows = (
+                    self._series_rows(selected_service, metric, series_endpoint)
+                    if series_endpoint
+                    else []
+                )
+                metrics[metric] = [dict(row) for row in rows[-80:]]
+                baseline = (
+                    self._get_baseline(selected_service, metric, series_endpoint)
+                    if series_endpoint
+                    else None
+                )
+                baselines[metric] = self._serialize_baseline(baseline, len(rows))
+            alerts = self.list_alerts(service=selected_service)
             sample_count = self.connection.execute(
                 "SELECT COUNT(*) AS count FROM metrics WHERE service = ?",
                 (selected_service,),
             ).fetchone()["count"]
+            summary = {
+                metric: rows[-1]["value"] if rows else None
+                for metric, rows in metrics.items()
+            }
+            summary["alert_count"] = len(alerts)
+            summary["samples"] = sample_count
             return {
                 "sources": sources,
+                "service_status": service_status,
                 "selected_service": selected_service,
                 "endpoints": endpoints,
                 "selected_endpoint": selected_endpoint,
-                "metrics": {
-                    "memory_mb": [dict(row) for row in memory_rows],
-                    "latency_ms": [dict(row) for row in latency_rows],
-                },
-                "baselines": {
-                    "memory_mb": self._serialize_baseline(memory_baseline_row, memory_count),
-                    "latency_ms": self._serialize_baseline(latency_baseline_row, latency_count),
-                },
-                "alerts": [
-                    {
-                        "id": row["id"],
-                        "service": row["service"],
-                        "metric": row["metric"],
-                        "endpoint": row["endpoint"],
-                        "started_at": row["started_at"],
-                        "status": row["status"],
-                        "baseline": row["baseline"],
-                        "threshold": row["threshold"],
-                        "observed": row["observed"],
-                        "deviation_pct": row["deviation_pct"],
-                        "evidence": json.loads(row["evidence_json"]),
-                    }
-                    for row in alerts
-                ],
-                "summary": {
-                    "memory_mb": memory_rows[-1]["value"] if memory_rows else None,
-                    "latency_ms": latency_rows[-1]["value"] if latency_rows else None,
-                    "alert_count": len(alerts),
-                    "samples": sample_count,
-                },
+                "metrics": metrics,
+                "baselines": baselines,
+                "alerts": alerts,
+                "summary": summary,
             }
+
+    def list_alerts(self, service=None, endpoint=None, status="active", count=100):
+        if status not in ("active", "resolved", "all"):
+            raise ValueError("status must be 'active', 'resolved', or 'all'")
+        count = min(max(int(count), 1), 500)
+        conditions = []
+        parameters = []
+        if service:
+            conditions.append("service = ?")
+            parameters.append(service)
+        if endpoint:
+            conditions.append("endpoint = ?")
+            parameters.append(normalize_endpoint(endpoint))
+        if status != "all":
+            conditions.append("status = ?")
+            parameters.append(status)
+        where = " WHERE " + " AND ".join(conditions) if conditions else ""
+        parameters.append(count)
+        with self.lock:
+            rows = self.connection.execute(
+                "SELECT * FROM alerts"
+                + where
+                + " ORDER BY started_at DESC LIMIT ?",
+                parameters,
+            ).fetchall()
+            return [
+                {
+                    "id": row["id"],
+                    "service": row["service"],
+                    "metric": row["metric"],
+                    "endpoint": row["endpoint"],
+                    "started_at": row["started_at"],
+                    "status": row["status"],
+                    "baseline": row["baseline"],
+                    "threshold": row["threshold"],
+                    "observed": row["observed"],
+                    "deviation_pct": (
+                        row["deviation_pct"] if row["baseline"] else None
+                    ),
+                    "evidence": json.loads(row["evidence_json"]),
+                }
+                for row in rows
+            ]
 
     def list_metrics(self, count=100, service=None):
         count = min(max(int(count), 1), 500)
@@ -558,9 +754,16 @@ def make_handler(store):
                     return self._json_response(400, {"error": "count must be an integer"})
                 return self._json_response(200, {"metrics": metrics})
             if parsed.path == "/api/alerts":
-                return self._json_response(
-                    200, {"alerts": store.dashboard()["alerts"]}
-                )
+                try:
+                    alerts = store.list_alerts(
+                        service=query.get("service", [None])[0],
+                        endpoint=query.get("endpoint", [None])[0],
+                        status=query.get("status", ["active"])[0],
+                        count=query.get("count", ["100"])[0],
+                    )
+                except ValueError as error:
+                    return self._json_response(400, {"error": str(error)})
+                return self._json_response(200, {"alerts": alerts})
             if parsed.path == "/":
                 return self._static_response("index.html", "text/html; charset=utf-8")
             if parsed.path == "/app.js":
@@ -572,15 +775,29 @@ def make_handler(store):
         def do_POST(self):
             parsed = urlparse(self.path)
             if parsed.path == "/api/demo/reset":
+                try:
+                    payload = self._read_payload()
+                except (ValueError, json.JSONDecodeError) as error:
+                    return self._json_response(400, {"error": str(error)})
+                if not isinstance(payload, dict) or payload.get("confirm") is not True:
+                    return self._json_response(
+                        400, {"error": "explicit confirmation is required"}
+                    )
                 store.reset_demo()
                 return self._json_response(200, {"ok": True})
+            if parsed.path == "/api/heartbeat":
+                try:
+                    payload = self._read_payload()
+                    if not isinstance(payload, dict):
+                        raise ValueError("request body must be a JSON object")
+                    heartbeat = store.heartbeat(payload.get("service"))
+                except (ValueError, json.JSONDecodeError) as error:
+                    return self._json_response(400, {"error": str(error)})
+                return self._json_response(200, heartbeat)
             if parsed.path != "/api/metrics":
                 return self._json_response(404, {"error": "Not found"})
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length <= 0 or length > MAX_BODY_BYTES:
-                    raise ValueError("request body must be between 1 and 65536 bytes")
-                payload = json.loads(self.rfile.read(length))
+                payload = self._read_payload()
                 metrics = payload.get("metrics") if isinstance(payload, dict) else None
                 if metrics is None:
                     metrics = [payload]
@@ -588,6 +805,12 @@ def make_handler(store):
             except (ValueError, json.JSONDecodeError) as error:
                 return self._json_response(400, {"error": str(error)})
             return self._json_response(201, {"accepted": len(records), "metrics": records})
+
+        def _read_payload(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            if length <= 0 or length > MAX_BODY_BYTES:
+                raise ValueError("request body must be between 1 and 65536 bytes")
+            return json.loads(self.rfile.read(length))
 
         def _json_response(self, status, data):
             body = json.dumps(data).encode("utf-8")

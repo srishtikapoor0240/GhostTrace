@@ -79,9 +79,19 @@
               <div class="chart-legend"><span><i class="legend-line memory-line"></i> Memory usage</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
             </article>
             <article class="chart-card">
-              <div class="chart-title"><div><span class="chart-dot latency-dot"></span><strong>API latency</strong><small>/api/orders</small></div><span class="chart-current" id="latency-chart-current">—</span></div>
+              <div class="chart-title"><div><span class="chart-dot memory-dot"></span><strong>Peak process memory</strong><small>process</small></div><span class="chart-current">High-water mark</span></div>
+              <div id="memory-peak-chart" class="chart" role="img" aria-label="Peak process memory time-series chart"></div>
+              <div class="chart-legend"><span><i class="legend-line peak-memory-line"></i> Observed peak</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
+            </article>
+            <article class="chart-card">
+              <div class="chart-title"><div><span class="chart-dot latency-dot"></span><strong>API latency</strong><small class="endpoint-chart-label">/api/orders</small></div><span class="chart-current" id="latency-chart-current">—</span></div>
               <div id="latency-chart" class="chart" role="img" aria-label="API latency time-series chart"></div>
               <div class="chart-legend"><span><i class="legend-line latency-line"></i> Response time</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
+            </article>
+            <article class="chart-card">
+              <div class="chart-title"><div><span class="chart-dot error-dot"></span><strong>HTTP error rate</strong><small>all routes</small></div><span class="chart-current">Rolling 50 requests</span></div>
+              <div id="error-rate-chart" class="chart" role="img" aria-label="HTTP error rate time-series chart"></div>
+              <div class="chart-legend"><span><i class="legend-line error-line"></i> Error rate</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
             </article>
           </div>
         </section>
@@ -93,11 +103,12 @@
           </section>
           <section class="panel source-panel" id="sources">
             <div class="panel-heading compact-heading"><div><div class="section-kicker">INSTRUMENTATION</div><h2>Monitored sources</h2></div><span class="source-count" id="source-count">—</span></div>
-              <div class="source-row"><div class="source-symbol">⌘</div><div class="source-info"><strong id="source-name">—</strong><small id="source-summary">—</small></div><span class="source-health"><i></i> Reporting</span></div>
+              <div class="source-row"><div class="source-symbol">⌘</div><div class="source-info"><strong id="source-name">—</strong><small id="source-summary">—</small></div><span class="source-health" id="source-health"><i></i><span id="source-health-label">—</span></span></div>
+              <div class="source-meta"><span>LAST SEEN</span><strong id="last-seen">—</strong></div>
               <div class="source-meta"><span>BASELINE STATE</span><strong id="baseline-status">—</strong></div>
             <div class="source-meta"><span>METRICS RECEIVED</span><strong id="sample-count">—</strong></div>
               <div class="source-meta"><span>BASELINE WINDOW</span><strong>5 warm-up + 20 stable samples</strong></div>
-              <div class="source-note"><span>i</span> Data persists in local SQLite. The dashboard only lists sources that have sent telemetry.</div>
+              <div class="source-note"><span>i</span> Application readings persist in local SQLite. Demo data is synthetic; connected apps appear after sending telemetry.</div>
           </section>
         </div>
         <footer class="footer"><span><i></i> <span id="footer-status">All systems operational</span></span><span>GhostTrace MVP <b>·</b> Local prototype</span></footer>

@@ -1,5 +1,10 @@
 const $ = (selector) => document.querySelector(selector);
-const colors = { memory: "#70d6a5", latency: "#82b8ed" };
+const colors = {
+  memory: "#70d6a5",
+  peakMemory: "#58a985",
+  latency: "#82b8ed",
+  errors: "#ee8585",
+};
 let toastTimer;
 let selectedService = null;
 let selectedEndpoint = null;
@@ -64,9 +69,16 @@ function renderAlerts(alerts) {
     return;
   }
   list.innerHTML = alerts.slice(0, 4).map((alert) => {
-    const label = alert.metric === "memory_mb" ? "Memory growth" : "API latency increase";
-    const unit = alert.metric === "memory_mb" ? "MB" : "ms";
-    return `<article class="alert-row"><div class="alert-badge">↗</div><div class="alert-description"><strong>${label} detected · ${escapeHtml(alert.endpoint)}</strong><small>${formatTime(alert.started_at)} · ${alert.evidence.length} consecutive readings</small></div><div class="alert-deviation">+${alert.deviation_pct}%<small>${alert.observed} ${unit} observed</small></div></article>`;
+    const labels = {
+      memory_mb: ["Memory growth", "MB"],
+      memory_peak_mb: ["Peak memory growth", "MB"],
+      latency_ms: ["API latency increase", "ms"],
+      error_rate_pct: ["HTTP error rate increase", "%"],
+    };
+    const [label, unit] = labels[alert.metric] ?? ["Metric anomaly", ""];
+    const endpoint = alert.endpoint === "application" ? "all routes" : alert.endpoint;
+    const change = alert.deviation_pct == null ? "New" : `+${alert.deviation_pct}%`;
+    return `<article class="alert-row"><div class="alert-badge">↗</div><div class="alert-description"><strong>${label} detected · ${escapeHtml(endpoint)}</strong><small>${formatTime(alert.started_at)} · ${alert.evidence.length} consecutive readings</small></div><div class="alert-deviation">${change}<small>${alert.observed} ${unit} observed</small></div></article>`;
   }).join("");
 }
 
@@ -111,13 +123,36 @@ async function loadDashboard() {
     selectedEndpoint = data.selected_endpoint;
     updateSelect($("#service-select"), data.sources, selectedService, "No applications reporting");
     updateSelect($("#endpoint-select"), data.endpoints, selectedEndpoint, "No endpoints yet");
-    $("#source-count").textContent = `${data.sources.length} reporting`;
+    const reportingCount = data.sources.filter(
+      (service) => data.service_status[service]?.reporting,
+    ).length;
+    const offlineCount = data.sources.filter((service) => {
+      const status = data.service_status[service];
+      return status && !status.reporting && !status.demo;
+    }).length;
+    $("#source-count").textContent = `${reportingCount} reporting · ${data.sources.length} total`;
     $("#source-name").textContent = selectedService || "No application selected";
     $("#source-summary").textContent = selectedEndpoint
       ? `process memory · ${selectedEndpoint}`
       : "Waiting for telemetry";
+    const sourceStatus = data.service_status[selectedService] ?? {};
+    const health = $("#source-health");
+    health.classList.toggle("offline", !sourceStatus.reporting && !sourceStatus.demo);
+    health.classList.toggle("demo", Boolean(sourceStatus.demo));
+    $("#source-health-label").textContent = sourceStatus.demo
+      ? "Demo data"
+      : sourceStatus.reporting
+        ? "Reporting"
+        : "Offline";
+    $("#last-seen").textContent = sourceStatus.last_seen
+      ? new Date(sourceStatus.last_seen).toLocaleString()
+      : sourceStatus.demo
+        ? "Synthetic sample"
+        : "No heartbeat received";
     const memory = data.metrics.memory_mb;
+    const peakMemory = data.metrics.memory_peak_mb;
     const latency = data.metrics.latency_ms;
+    const errorRate = data.metrics.error_rate_pct;
     const latestMemory = memory.at(-1)?.value ?? null;
     const latestLatency = latency.at(-1)?.value ?? null;
     updateMetric("#memory-value", "#memory-change", "#memory-chart-current", latestMemory, data.baselines.memory_mb, "MB");
@@ -125,20 +160,32 @@ async function loadDashboard() {
     renderSparkline($("#memory-sparkline"), memory.map((item) => item.value), colors.memory);
     renderSparkline($("#latency-sparkline"), latency.map((item) => item.value), colors.latency);
     renderChart($("#memory-chart"), memory, data.baselines.memory_mb, colors.memory, "MB");
+    renderChart($("#memory-peak-chart"), peakMemory, data.baselines.memory_peak_mb, colors.peakMemory, "MB");
     renderChart($("#latency-chart"), latency, data.baselines.latency_ms, colors.latency, "ms");
+    renderChart($("#error-rate-chart"), errorRate, data.baselines.error_rate_pct, colors.errors, "%");
     renderAlerts(data.alerts);
     $("#alert-count").textContent = data.summary.alert_count;
     $("#nav-alert-count").textContent = data.summary.alert_count;
     $("#alerts-heading-count").textContent = data.summary.alert_count;
-    $("#alert-caption").textContent = data.summary.alert_count ? "Sustained deviations need review" : "All monitored signals look good";
+    $("#alert-caption").textContent = data.summary.alert_count
+      ? "Sustained deviations need review"
+      : offlineCount
+        ? `${offlineCount} application${offlineCount === 1 ? "" : "s"} offline`
+        : "All monitored signals look good";
     $("#footer-status").textContent = data.summary.alert_count
       ? `${data.summary.alert_count} active alert${data.summary.alert_count === 1 ? "" : "s"} need review`
-      : "All systems operational";
+      : offlineCount
+        ? `${offlineCount} application${offlineCount === 1 ? "" : "s"} offline`
+        : "All systems operational";
     $("#sample-count").textContent = `${data.summary.samples} readings`;
     const memoryState = data.baselines.memory_mb;
+    const peakMemoryState = data.baselines.memory_peak_mb;
     const latencyState = data.baselines.latency_ms;
-    $("#baseline-status").textContent = `Memory ${memoryState.state.replace("_", " ")} · API ${latencyState.state.replace("_", " ")}`;
-    document.querySelectorAll(".chart-title small")[1].textContent = selectedEndpoint || "no endpoint";
+    const errorState = data.baselines.error_rate_pct;
+    $("#baseline-status").textContent = `RSS ${memoryState.state.replaceAll("_", " ")} · peak ${peakMemoryState.state.replaceAll("_", " ")} · API ${latencyState.state.replaceAll("_", " ")} · errors ${errorState.state.replaceAll("_", " ")}`;
+    document.querySelectorAll(".endpoint-chart-label").forEach((label) => {
+      label.textContent = selectedEndpoint || "no endpoint";
+    });
     $("#updated-at").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   } catch (error) {
     showToast(error.message);
@@ -146,8 +193,15 @@ async function loadDashboard() {
 }
 
 $("#reset-button").addEventListener("click", async () => {
+  if (!window.confirm("Reset only GhostTrace's synthetic demo data? Real application readings and alerts will be kept.")) {
+    return;
+  }
   try {
-    const response = await fetch("/api/demo/reset", { method: "POST" });
+    const response = await fetch("/api/demo/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    });
     if (!response.ok) throw new Error(`Reset failed (${response.status})`);
     await loadDashboard();
     showToast("Demo data restored.");
