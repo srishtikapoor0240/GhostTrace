@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1016" />
+    <title>Incident History — GhostTrace</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/incidents.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="GhostTrace home"><span class="brand-mark">G</span><span>ghost<span class="brand-light">trace</span></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace"><span class="workspace-dot"></span> Local environment <span class="chevron">⌄</span></div>
+      <nav aria-label="Main navigation">
+        <a class="nav-link" href="/"><span class="nav-icon">◫</span> Overview</a>
+        <a class="nav-link" href="/lab"><span class="nav-icon">⚗</span> Fault lab</a>
+        <a class="nav-link active" href="/incidents"><span class="nav-icon">♧</span> Incidents</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="agent-card"><div class="agent-card-icon">✳</div><div><strong>Local collector</strong><small>SQLite persistence enabled</small></div><span class="online-dot"></span></div>
+        <div class="profile"><div class="avatar">GT</div><div><strong>Local operator</strong><small>Developer access</small></div><span class="profile-menu">···</span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div class="breadcrumbs">GhostTrace <span>/</span> <strong>Incident history</strong></div><div class="topbar-actions"><a class="text-button" href="/">← Overview</a></div></header>
+      <section class="page-content incidents-page">
+        <div class="page-heading"><div><div class="eyebrow">INVESTIGATION QUEUE <span class="heading-dot"></span> HISTORICAL RECORD</div><h1>Incident history</h1><p class="subtitle">Review active and resolved alerts with the telemetry evidence behind them.</p></div></div>
+        <section class="panel incident-list-panel">
+          <div class="incident-list-toolbar"><div><div class="section-kicker">ALL APPLICATIONS</div><h2>Performance incidents <span id="incident-count" class="heading-count">—</span></h2></div><div class="incident-filters"><label>APPLICATION<select id="service-filter"><option value="">All applications</option></select></label><label>STATUS<select id="status-filter"><option value="all">All incidents</option><option value="active">Active</option><option value="resolved">Resolved</option></select></label></div></div>
+          <div id="incident-list" class="incident-list"><div class="empty-state">Loading incident history…</div></div>
+        </section>
+      </section>
+    </main>
+    <div id="incident-toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

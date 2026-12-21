@@ -40,6 +40,7 @@ export class GhostTraceAgent {
     this.memoryTimer.unref();
     this.flushTimer.unref();
     this.heartbeatTimer.unref();
+    this.recordMemory();
     void this.sendHeartbeat();
   }
 

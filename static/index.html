@@ -21,6 +21,8 @@
         <a class="nav-link" href="#telemetry"><span class="nav-icon">⌁</span> Telemetry</a>
         <a class="nav-link" href="#alerts"><span class="nav-icon">♧</span> Alerts <span id="nav-alert-count" class="nav-count">0</span></a>
         <a class="nav-link" href="#sources"><span class="nav-icon">⌘</span> Monitored sources</a>
+        <a class="nav-link" href="/lab"><span class="nav-icon">⚗</span> Fault lab</a>
+        <a class="nav-link" href="/incidents"><span class="nav-icon">◉</span> Incidents</a>
       </nav>
       <div class="sidebar-bottom">
         <div class="agent-card">
@@ -98,7 +100,7 @@
 
         <div class="lower-grid">
           <section class="panel alerts-panel" id="alerts">
-            <div class="panel-heading compact-heading"><div><div class="section-kicker">INVESTIGATION QUEUE</div><h2>Recent alerts <span id="alerts-heading-count" class="heading-count">0</span></h2></div><button class="text-button" id="view-alerts">View all <span>→</span></button></div>
+            <div class="panel-heading compact-heading"><div><div class="section-kicker">INVESTIGATION QUEUE</div><h2>Recent alerts <span id="alerts-heading-count" class="heading-count">0</span></h2></div><a class="text-button" href="/incidents">View all <span>→</span></a></div>
             <div id="alerts-list" class="alerts-list"></div>
           </section>
           <section class="panel source-panel" id="sources">

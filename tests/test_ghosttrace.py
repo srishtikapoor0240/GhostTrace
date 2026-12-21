@@ -10,6 +10,7 @@ from ghosttrace import (
     DEMO_SERVICE,
     GhostTraceStore,
     HEARTBEAT_STALE_SECONDS,
+    LAB_FAULT_ENDPOINT,
     normalize_endpoint,
     robust_profile,
 )
@@ -80,6 +81,8 @@ class GhostTraceDetectionTests(unittest.TestCase):
         self.assertEqual(len(alerts), 1)
         self.assertEqual(alerts[0]["endpoint"], self.endpoint)
         self.assertEqual(len(alerts[0]["evidence"]), 3)
+        self.assertEqual(alerts[0]["severity"], "medium")
+        self.assertIsNone(alerts[0]["resolved_at"])
 
     def test_error_rate_has_an_independent_alert_series(self):
         self.add_values(
@@ -109,6 +112,31 @@ class GhostTraceDetectionTests(unittest.TestCase):
 
         self.add_values([100, 100, 100])
         self.assertEqual(self.store.dashboard(self.service, self.endpoint)["alerts"], [])
+        self.assertIsNotNone(self.store.list_alerts(status="resolved")[0]["resolved_at"])
+
+    def test_lab_baseline_readiness_requires_each_series(self):
+        readiness = self.store.lab_baseline_readiness(self.service)
+        self.assertEqual(set(readiness), {"latency", "memory", "memory_peak", "error_rate"})
+        self.assertFalse(any(readiness.values()))
+
+        self.add_values(
+            [1000] * WARMUP_SAMPLES + [100 + index % 2 for index in range(BASELINE_SAMPLES)],
+            endpoint=LAB_FAULT_ENDPOINT,
+        )
+        self.add_values(
+            [1000] * WARMUP_SAMPLES + [70 + index % 2 for index in range(BASELINE_SAMPLES)],
+            metric="memory_mb",
+        )
+        self.add_values(
+            [1000] * WARMUP_SAMPLES + [75 + index % 2 for index in range(BASELINE_SAMPLES)],
+            metric="memory_peak_mb",
+        )
+        self.add_values(
+            [0] * (WARMUP_SAMPLES + BASELINE_SAMPLES),
+            metric="error_rate_pct",
+            endpoint="application",
+        )
+        self.assertTrue(all(self.store.lab_baseline_readiness(self.service).values()))
 
     def test_batch_keeps_alerts_when_later_readings_recover(self):
         self.train_baseline()

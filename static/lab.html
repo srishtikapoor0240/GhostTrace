@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1016" />
+    <title>Fault Simulation Lab — GhostTrace</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/lab.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="GhostTrace home"><span class="brand-mark">G</span><span>ghost<span class="brand-light">trace</span></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace"><span class="workspace-dot"></span> Local environment <span class="chevron">⌄</span></div>
+      <nav aria-label="Main navigation">
+        <a class="nav-link" href="/"><span class="nav-icon">◫</span> Overview</a>
+        <a class="nav-link active" href="/lab"><span class="nav-icon">⚗</span> Fault lab</a>
+        <a class="nav-link" href="/incidents"><span class="nav-icon">♧</span> Incidents</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="agent-card"><div class="agent-card-icon">✳</div><div><strong>Local collector</strong><small>SQLite persistence enabled</small></div><span class="online-dot"></span></div>
+        <div class="profile"><div class="avatar">GT</div><div><strong>Local operator</strong><small>Developer access</small></div><span class="profile-menu">···</span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div class="breadcrumbs">GhostTrace <span>/</span> <strong>Fault simulation lab</strong></div><div class="topbar-actions"><a class="text-button" href="/">← Overview</a></div></header>
+      <section class="page-content lab-page">
+        <div class="page-heading"><div><div class="eyebrow">CONTROLLED TESTING <span class="heading-dot"></span> LOCAL SAMPLE APPS</div><h1>Fault simulation lab</h1><p class="subtitle">Create real, bounded test traffic and watch GhostTrace observe it.</p></div></div>
+        <div class="lab-safety"><span>!</span><div><strong>Local demo targets only</strong><p>Runs only against an identity-verified bundled Python or Node.js sample app on this computer. No arbitrary URL, external host, or redirect can be selected. Scenarios are capped at 10 requests; memory growth is capped at 20 MB and CPU work at 250 ms per request.</p></div></div>
+        <div class="lab-grid">
+          <section class="panel lab-controls">
+            <div class="section-kicker">01 / CONNECT A TEST TARGET</div>
+            <h2>Choose a sample application</h2>
+            <div class="lab-target-row"><label for="lab-target">TARGET APPLICATION</label><div class="lab-target-select"><select id="lab-target"></select><button id="refresh-targets" class="button button-muted" type="button" aria-label="Refresh target status">↻</button></div></div>
+            <div id="target-status" class="target-status" role="status">Checking bundled sample apps…</div>
+            <div class="lab-divider"></div>
+            <div class="section-kicker">02 / PREPARE A HEALTHY BASELINE</div>
+            <p class="lab-copy">GhostTrace needs stable, normal readings before comparing a simulated fault. This sends 30 harmless warm-up requests plus 30 separate memory samples. Once trained, the healthy baseline stays fixed.</p>
+            <button id="prepare-button" class="button lab-prepare" type="button" disabled><span>Prepare baseline</span><span>→</span></button>
+            <div id="baseline-status" class="baseline-status">No baseline prepared for this target.</div>
+            <div class="lab-divider"></div>
+            <div class="section-kicker">03 / SELECT A SCENARIO</div>
+            <div class="scenario-grid" role="group" aria-label="Fault scenario">
+              <button class="scenario-card selected" type="button" data-scenario="latency"><span class="scenario-icon">◷</span><strong>Latency spike</strong><small>Artificial request delay</small></button>
+              <button class="scenario-card" type="button" data-scenario="memory"><span class="scenario-icon">▥</span><strong>Memory growth</strong><small>Retains up to 20 MB</small></button>
+              <button class="scenario-card" type="button" data-scenario="cpu"><span class="scenario-icon">⌁</span><strong>CPU workload</strong><small>Up to 250 ms per request</small></button>
+              <button class="scenario-card" type="button" data-scenario="errors"><span class="scenario-icon">!</span><strong>HTTP errors</strong><small>Returns controlled 500s</small></button>
+            </div>
+            <div class="lab-inputs">
+              <label id="delay-field">ARTIFICIAL DELAY <span><input id="delay-input" type="number" min="50" max="2000" step="50" value="700" /> ms</span></label>
+              <label>TEST REQUESTS <span><input id="request-input" type="number" min="1" max="10" step="1" value="10" /> max 10</span></label>
+            </div>
+            <div class="expected-box"><span class="expected-mark">↗</span><div><strong>What to expect</strong><p id="expected-copy">Request latency should exceed the learned baseline and create an alert after sustained abnormal readings.</p></div></div>
+            <button id="run-button" class="button lab-run" type="button" disabled><span>Run simulation</span><span>→</span></button>
+            <p class="lab-footnote">The button sends real HTTP requests to the bundled app; this is not a preview.</p>
+          </section>
+          <aside class="lab-aside">
+            <section class="panel run-panel"><div class="section-kicker">LATEST RUN</div><h2 id="run-title">Ready when you are</h2><p id="run-description">Prepare a healthy baseline, then select a fault scenario.</p><div id="run-results" class="run-results"><div class="empty-state">Run results will appear here.</div></div><a class="incident-link" href="/incidents">Investigate incidents <span>→</span></a></section>
+            <section class="panel lab-guide"><div class="section-kicker">HOW THE DEMO WORKS</div><ol>            <li><b>1</b><span><strong>Learn normal behavior</strong><small>Thirty sample requests warm latency and error-rate baselines. Thirty separate lightweight samples train current and peak memory baselines.</small></span></li><li><b>2</b><span><strong>Trigger a bounded fault</strong><small>The collector calls a fixed local route on the selected, verified sample app.</small></span></li><li><b>3</b><span><strong>Review the evidence</strong><small>Telemetry arrives through the same agent path used by the rest of the project.</small></span></li></ol></section>
+          </aside>
+        </div>
+      </section>
+    </main>
+    <div id="lab-toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

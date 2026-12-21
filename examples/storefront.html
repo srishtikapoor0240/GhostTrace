@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f5f0" />
+    <title>Fieldwork — Order Studio</title>
+    <link rel="stylesheet" href="/storefront.css" />
+    <script src="/storefront.js" defer></script>
+  </head>
+  <body>
+    <header class="store-header">
+      <a class="store-brand" href="/" aria-label="Fieldwork home"><span class="brand-symbol">f.</span> fieldwork</a>
+      <nav aria-label="Store navigation"><a class="selected" href="#catalog">Catalog</a><a href="#orders">Orders</a><a href="#about">Our approach</a></nav>
+      <div class="store-header-right"><span class="store-status"><i></i> LOCAL DEMO STORE</span><a class="cart-jump" href="#cart">Your bag <b id="cart-count">0</b></a></div>
+    </header>
+
+    <main>
+      <section class="hero" id="about">
+        <div class="hero-copy">
+          <div class="eyebrow"><span></span> GOOD THINGS, THOUGHTFULLY MADE</div>
+          <h1>Make room for<br /><em>better everyday.</em></h1>
+          <p>Considered objects for the spaces where life happens. Browse our small-batch collection and try a sample order.</p>
+          <a class="hero-link" href="#catalog">Explore the collection <span>↘</span></a>
+        </div>
+        <div class="hero-art" aria-label="Illustration of home and workspace products" role="img">
+          <div class="sun"></div><div class="art-caption">OBJECTS FOR A SLOWER SUNDAY <span>№ 04 / 2025</span></div>
+          <div class="art-lamp"><i></i><b></b><span></span></div>
+          <div class="art-plant"><i></i><i></i><i></i><b></b></div>
+          <div class="art-mug">f.</div>
+          <div class="art-book"></div><div class="art-book second"></div>
+          <div class="art-table"></div>
+        </div>
+      </section>
+
+      <section class="shop-layout" id="catalog">
+        <div class="catalog">
+          <div class="section-heading">
+            <div><div class="section-label">THE FIELDWORK EDIT</div><h2>Everyday, elevated.</h2><p>A few of our current favorites. Made to be used, kept and loved.</p></div>
+            <span class="collection-count">01 — 04</span>
+          </div>
+          <div id="catalog-message" class="notice" role="status" hidden></div>
+          <div id="product-grid" class="product-grid" aria-live="polite"></div>
+        </div>
+        <aside class="cart-panel" id="cart">
+          <div class="cart-heading"><div><div class="section-label">YOUR SELECTION</div><h2>Shopping bag <span id="cart-heading-count">(0)</span></h2></div><span class="bag-mark">FW</span></div>
+          <div id="cart-items" class="cart-items"><div class="cart-empty">Your bag is waiting for something good.</div></div>
+          <div class="cart-total"><span>Estimated total</span><strong id="cart-total">$0.00</strong></div>
+          <button id="order-submit" class="checkout-button" type="button" disabled>Place sample order <span>→</span></button>
+          <p class="cart-footnote">Demo only · No payment details collected</p>
+        </aside>
+      </section>
+
+      <section class="orders-section" id="orders">
+        <div class="section-heading orders-heading">
+          <div><div class="section-label">ORDER DESK</div><h2>Recent orders</h2><p>Sample orders created in this app session.</p></div>
+          <button class="refresh-orders" id="refresh-orders" type="button">Refresh list ↻</button>
+        </div>
+        <div class="orders-table-wrap">
+          <table><thead><tr><th>ORDER</th><th>ITEMS</th><th>PLACED</th><th>STATUS</th><th class="amount">TOTAL</th></tr></thead>
+            <tbody id="orders-list"><tr><td class="table-empty" colspan="5">No orders yet. Try placing one above.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <footer><a class="store-brand" href="/"><span class="brand-symbol">f.</span> fieldwork</a><span>Sample storefront built for GhostTrace monitoring demos.</span><a href="http://127.0.0.1:8000/lab">Open Fault Lab ↗</a></footer>
+    <div id="store-toast" class="store-toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

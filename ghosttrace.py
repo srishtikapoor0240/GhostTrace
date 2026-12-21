@@ -11,7 +11,14 @@ import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.request import (
+    HTTPRedirectHandler,
+    ProxyHandler,
+    Request,
+    build_opener,
+)
 from uuid import uuid4
 
 
@@ -29,6 +36,24 @@ MAX_TRAINING_DRIFT = 0.20
 DEMO_SERVICE = "GhostTrace Demo"
 DEMO_METRICS = {"memory_mb", "memory_peak_mb", "latency_ms", "error_rate_pct"}
 HEARTBEAT_STALE_SECONDS = 30
+LAB_MAX_REQUESTS = 10
+LAB_MAX_DELAY_MS = 2000
+LAB_BASELINE_REQUESTS = 30
+LAB_FAULT_ENDPOINT = "/__ghosttrace/lab/fault"
+LAB_MEMORY_SAMPLE_ENDPOINT = "/__ghosttrace/lab/sample-memory"
+LAB_TARGETS = {
+    "python-wsgi": {
+        "label": "Python WSGI sample",
+        "port": 8101,
+        "app_id": "ghosttrace-python-wsgi-sample",
+    },
+    "node-http": {
+        "label": "Node.js HTTP sample",
+        "port": 8102,
+        "app_id": "ghosttrace-node-http-sample",
+    },
+}
+LAB_SCENARIOS = {"latency", "memory", "cpu", "errors"}
 
 
 _UUID_SEGMENT = re.compile(
@@ -55,6 +80,64 @@ def normalize_endpoint(endpoint):
         )
         normalized.append(":id" if is_identifier else segment)
     return "/".join(normalized)
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self, request, response, code, message, headers, new_url
+    ):
+        del request, response, code, message, headers, new_url
+        return None
+
+
+_LOCAL_HTTP = build_opener(ProxyHandler({}), _NoRedirectHandler())
+
+
+def _read_lab_identity(target_id):
+    target = LAB_TARGETS.get(target_id)
+    if target is None:
+        raise ValueError("target must be one of the bundled GhostTrace sample apps")
+    request = Request(
+        "http://127.0.0.1:%s/__ghosttrace/lab/identity" % target["port"],
+        headers={"Accept": "application/json"},
+    )
+    with _LOCAL_HTTP.open(request, timeout=1) as response:
+        body = response.read(4097)
+        if response.status != 200 or len(body) > 4096:
+            raise ValueError("sample app returned an invalid identity response")
+    try:
+        identity = json.loads(body)
+    except json.JSONDecodeError as error:
+        raise ValueError("sample app returned invalid identity JSON") from error
+    service = identity.get("service") if isinstance(identity, dict) else None
+    if (
+        not isinstance(identity, dict)
+        or identity.get("app_id") != target["app_id"]
+        or identity.get("instrumented") is not True
+        or not isinstance(service, str)
+        or not service.strip()
+        or len(service) > 100
+    ):
+        raise ValueError("target is not a running, instrumented GhostTrace sample app")
+    return {
+        "id": target_id,
+        "label": target["label"],
+        "service": service,
+        "port": target["port"],
+        "instrumented": True,
+    }
+
+
+def _request_lab_target(target, path, timeout):
+    request = Request(
+        "http://127.0.0.1:%s%s" % (target["port"], path),
+        headers={"Accept": "application/json"},
+    )
+    try:
+        with _LOCAL_HTTP.open(request, timeout=timeout) as response:
+            return response.status, response.read(4097)
+    except HTTPError as error:
+        return error.code, error.read(4097)
 
 
 def utc_now():
@@ -706,7 +789,9 @@ class GhostTraceStore:
                     "metric": row["metric"],
                     "endpoint": row["endpoint"],
                     "started_at": row["started_at"],
+                    "resolved_at": row["resolved_at"],
                     "status": row["status"],
+                    "severity": self._incident_severity(row),
                     "baseline": row["baseline"],
                     "threshold": row["threshold"],
                     "observed": row["observed"],
@@ -717,6 +802,41 @@ class GhostTraceStore:
                 }
                 for row in rows
             ]
+
+    @staticmethod
+    def _incident_severity(row):
+        baseline = row["baseline"]
+        observed = row["observed"]
+        threshold = row["threshold"]
+        if baseline <= 0 or observed >= max(threshold, baseline) * 2:
+            return "high"
+        if (
+            observed >= max(threshold, baseline) * 1.5
+            or observed >= threshold * 1.25
+        ):
+            return "medium"
+        return "low"
+
+    def lab_baseline_readiness(self, service):
+        with self.lock:
+            return {
+                "latency": self._get_baseline(
+                    service, "latency_ms", LAB_FAULT_ENDPOINT
+                )
+                is not None,
+                "memory": self._get_baseline(
+                    service, "memory_mb", "process"
+                )
+                is not None,
+                "memory_peak": self._get_baseline(
+                    service, "memory_peak_mb", "process"
+                )
+                is not None,
+                "error_rate": self._get_baseline(
+                    service, "error_rate_pct", "application"
+                )
+                is not None,
+            }
 
     def list_metrics(self, count=100, service=None):
         count = min(max(int(count), 1), 500)
@@ -734,10 +854,36 @@ class GhostTraceStore:
 
 
 def make_handler(store):
+    lab_run_lock = threading.Lock()
+
     class GhostTraceHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             parsed = urlparse(self.path)
             query = parse_qs(parsed.query)
+            if parsed.path == "/api/lab/targets":
+                targets = []
+                for target_id, target_config in LAB_TARGETS.items():
+                    try:
+                        identity = _read_lab_identity(target_id)
+                        readiness = store.lab_baseline_readiness(identity["service"])
+                        targets.append(
+                            {
+                                **identity,
+                                "available": True,
+                                "baseline_ready": all(readiness.values()),
+                                "baselines": readiness,
+                            }
+                        )
+                    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+                        targets.append(
+                            {
+                                "id": target_id,
+                                "label": target_config["label"],
+                                "available": False,
+                                "reason": str(error),
+                            }
+                        )
+                return self._json_response(200, {"targets": targets})
             if parsed.path == "/api/dashboard":
                 return self._json_response(
                     200,
@@ -770,10 +916,26 @@ def make_handler(store):
                 return self._static_response("app.js", "text/javascript; charset=utf-8")
             if parsed.path == "/styles.css":
                 return self._static_response("styles.css", "text/css; charset=utf-8")
+            static_pages = {
+                "/lab": ("lab.html", "text/html; charset=utf-8"),
+                "/lab.html": ("lab.html", "text/html; charset=utf-8"),
+                "/lab.js": ("lab.js", "text/javascript; charset=utf-8"),
+                "/incidents": ("incidents.html", "text/html; charset=utf-8"),
+                "/incidents.html": ("incidents.html", "text/html; charset=utf-8"),
+                "/incidents.js": ("incidents.js", "text/javascript; charset=utf-8"),
+                "/incident": ("incident.html", "text/html; charset=utf-8"),
+                "/incident.html": ("incident.html", "text/html; charset=utf-8"),
+                "/incident.js": ("incident.js", "text/javascript; charset=utf-8"),
+            }
+            if parsed.path in static_pages:
+                filename, content_type = static_pages[parsed.path]
+                return self._static_response(filename, content_type)
             return self._json_response(404, {"error": "Not found"})
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path in ("/api/lab/prepare", "/api/lab/run"):
+                return self._lab_action(parsed.path)
             if parsed.path == "/api/demo/reset":
                 try:
                     payload = self._read_payload()
@@ -805,6 +967,225 @@ def make_handler(store):
             except (ValueError, json.JSONDecodeError) as error:
                 return self._json_response(400, {"error": str(error)})
             return self._json_response(201, {"accepted": len(records), "metrics": records})
+
+        def _lab_action(self, path):
+            if not lab_run_lock.acquire(blocking=False):
+                return self._json_response(
+                    409, {"error": "another bounded lab action is already running"}
+                )
+            try:
+                return self._run_lab_action(path)
+            finally:
+                lab_run_lock.release()
+
+        def _run_lab_action(self, path):
+            try:
+                payload = self._read_payload()
+            except (ValueError, json.JSONDecodeError) as error:
+                return self._json_response(400, {"error": str(error)})
+            if not isinstance(payload, dict):
+                return self._json_response(400, {"error": "request body must be a JSON object"})
+            target_id = payload.get("target")
+            if not isinstance(target_id, str) or target_id not in LAB_TARGETS:
+                return self._json_response(
+                    400, {"error": "target must be one of the bundled GhostTrace sample apps"}
+                )
+            try:
+                target = _read_lab_identity(target_id)
+            except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+                return self._json_response(
+                    503, {"error": "sample target is unavailable: %s" % error}
+                )
+
+            if path == "/api/lab/prepare":
+                readiness = store.lab_baseline_readiness(target["service"])
+                if all(readiness.values()):
+                    return self._json_response(
+                        409,
+                        {
+                            "error": "this target already has a fixed healthy baseline; it was not changed",
+                            "baselines": readiness,
+                        },
+                    )
+                warmup_path = LAB_FAULT_ENDPOINT + "?" + urlencode(
+                    {"scenario": "warmup"}
+                )
+                for _ in range(LAB_BASELINE_REQUESTS):
+                    try:
+                        status, _ = _request_lab_target(
+                            LAB_TARGETS[target_id], warmup_path, timeout=3
+                        )
+                    except (URLError, TimeoutError, OSError) as error:
+                        return self._json_response(
+                            503, {"error": "could not prepare sample baseline: %s" % error}
+                        )
+                    if status != 200:
+                        return self._json_response(
+                            502, {"error": "sample app rejected baseline preparation"}
+                        )
+                    try:
+                        status, _ = _request_lab_target(
+                            LAB_TARGETS[target_id],
+                            LAB_MEMORY_SAMPLE_ENDPOINT,
+                            timeout=3,
+                        )
+                    except (URLError, TimeoutError, OSError) as error:
+                        return self._json_response(
+                            503, {"error": "could not sample baseline memory: %s" % error}
+                        )
+                    if status != 200:
+                        return self._json_response(
+                            502, {"error": "sample app rejected baseline memory sampling"}
+                        )
+                deadline = time.monotonic() + 8
+                readiness = store.lab_baseline_readiness(target["service"])
+                while not all(readiness.values()) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                    readiness = store.lab_baseline_readiness(target["service"])
+                if not all(readiness.values()):
+                    return self._json_response(
+                        503,
+                        {
+                            "error": "baseline telemetry did not arrive in time",
+                            "baselines": readiness,
+                        },
+                    )
+                return self._json_response(
+                    200,
+                    {
+                        "target": target,
+                        "requests": LAB_BASELINE_REQUESTS,
+                        "memory_samples": LAB_BASELINE_REQUESTS,
+                        "baselines": readiness,
+                    },
+                )
+
+            scenario = payload.get("scenario")
+            if not isinstance(scenario, str) or scenario not in LAB_SCENARIOS:
+                return self._json_response(
+                    400, {"error": "scenario must be latency, memory, cpu, or errors"}
+                )
+            request_count = payload.get("requests", 10)
+            if (
+                isinstance(request_count, bool)
+                or not isinstance(request_count, int)
+                or not 1 <= request_count <= LAB_MAX_REQUESTS
+            ):
+                return self._json_response(
+                    400,
+                    {"error": "requests must be an integer from 1 to %d" % LAB_MAX_REQUESTS},
+                )
+            delay_ms = payload.get("delay_ms", 700)
+            if (
+                isinstance(delay_ms, bool)
+                or not isinstance(delay_ms, int)
+                or not 50 <= delay_ms <= LAB_MAX_DELAY_MS
+            ):
+                return self._json_response(
+                    400,
+                    {"error": "delay_ms must be an integer from 50 to 2000"},
+                )
+            readiness = store.lab_baseline_readiness(target["service"])
+            required = (
+                ("memory", "memory_peak", "error_rate")
+                if scenario == "memory"
+                else ("error_rate",)
+                if scenario == "errors"
+                else ("latency", "error_rate")
+            )
+            if not all(readiness[key] for key in required):
+                return self._json_response(
+                    409,
+                    {
+                        "error": "prepare the sample baseline before running this scenario",
+                        "baselines": readiness,
+                    },
+                )
+
+            safe_target = LAB_TARGETS[target_id]
+            if scenario == "memory":
+                try:
+                    status, _ = _request_lab_target(
+                        safe_target, "/__ghosttrace/lab/clear-memory", timeout=3
+                    )
+                except (URLError, TimeoutError, OSError) as error:
+                    return self._json_response(503, {"error": str(error)})
+                if status != 200:
+                    return self._json_response(502, {"error": "could not reset simulated memory"})
+
+            query = urlencode({"scenario": scenario, "delay_ms": delay_ms})
+            request_path = LAB_FAULT_ENDPOINT + "?" + query
+            results = []
+            started_at = isoformat(utc_now())
+            request_timeout = max(delay_ms / 1000 + 1, 3)
+            for _ in range(request_count):
+                started = time.perf_counter()
+                try:
+                    status, body = _request_lab_target(
+                        safe_target, request_path, timeout=request_timeout
+                    )
+                except (URLError, TimeoutError, OSError) as error:
+                    return self._json_response(
+                        502,
+                        {
+                            "error": "sample request failed: %s" % error,
+                            "completed": len(results),
+                            "results": results,
+                        },
+                    )
+                results.append(
+                    {
+                        "status_code": status,
+                        "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+                        "response_bytes": len(body),
+                    }
+                )
+                if scenario == "memory":
+                    try:
+                        sample_status, _ = _request_lab_target(
+                            safe_target, LAB_MEMORY_SAMPLE_ENDPOINT, timeout=3
+                        )
+                    except (URLError, TimeoutError, OSError) as error:
+                        return self._json_response(
+                            502,
+                            {
+                                "error": "could not sample simulated memory: %s" % error,
+                                "completed": len(results),
+                                "results": results,
+                            },
+                        )
+                    if sample_status != 200:
+                        return self._json_response(
+                            502,
+                            {
+                                "error": "sample app rejected simulated memory sampling",
+                                "completed": len(results),
+                                "results": results,
+                            },
+                        )
+            return self._json_response(
+                200,
+                {
+                    "run_id": str(uuid4()),
+                    "target": target,
+                    "scenario": scenario,
+                    "requests": request_count,
+                    "delay_ms": delay_ms,
+                    "started_at": started_at,
+                    "finished_at": isoformat(utc_now()),
+                    "results": results,
+                    "summary": {
+                        "average_duration_ms": round(
+                            sum(result["duration_ms"] for result in results)
+                            / len(results),
+                            2,
+                        ),
+                        "status_codes": sorted(
+                            {result["status_code"] for result in results}
+                        ),
+                    },
+                },
+            )
 
         def _read_payload(self):
             length = int(self.headers.get("Content-Length", "0"))

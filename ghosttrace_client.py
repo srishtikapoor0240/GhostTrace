@@ -203,6 +203,9 @@ class TelemetryAgent:
             }
         )
 
+    def record_memory(self):
+        self._memory_reading()
+
     def _send(self, batch):
         request = Request(
             self.metrics_url,
@@ -240,6 +243,7 @@ class TelemetryAgent:
         pending = []
         retry_delay = 0.25
         retry_at = 0.0
+        self.record_memory()
         next_memory = time.monotonic() + self.memory_interval
         next_flush = time.monotonic() + self.flush_interval
         next_heartbeat = time.monotonic() + self.heartbeat_interval

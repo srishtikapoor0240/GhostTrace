@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1016" />
+    <title>Incident report — GhostTrace</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/incident.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="GhostTrace home"><span class="brand-mark">G</span><span>ghost<span class="brand-light">trace</span></span></a>
+      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace"><span class="workspace-dot"></span> Local environment <span class="chevron">⌄</span></div>
+      <nav aria-label="Main navigation">
+        <a class="nav-link" href="/"><span class="nav-icon">◫</span> Overview</a>
+        <a class="nav-link" href="/lab"><span class="nav-icon">⚗</span> Fault lab</a>
+        <a class="nav-link active" href="/incidents"><span class="nav-icon">♧</span> Incidents</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="agent-card"><div class="agent-card-icon">✳</div><div><strong>Local collector</strong><small>SQLite persistence enabled</small></div><span class="online-dot"></span></div>
+        <div class="profile"><div class="avatar">GT</div><div><strong>Local operator</strong><small>Developer access</small></div><span class="profile-menu">···</span></div>
+      </div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div class="breadcrumbs">GhostTrace <span>/</span> <a href="/incidents">Incidents</a> <span>/</span> <strong>Incident report</strong></div><div class="topbar-actions"><a class="text-button" href="/incidents">← All incidents</a></div></header>
+      <section id="incident-content" class="page-content incident-detail-page"><div class="empty-state">Loading incident evidence…</div></section>
+    </main>
+    <div id="incident-toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>

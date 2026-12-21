@@ -78,7 +78,7 @@ function renderAlerts(alerts) {
     const [label, unit] = labels[alert.metric] ?? ["Metric anomaly", ""];
     const endpoint = alert.endpoint === "application" ? "all routes" : alert.endpoint;
     const change = alert.deviation_pct == null ? "New" : `+${alert.deviation_pct}%`;
-    return `<article class="alert-row"><div class="alert-badge">↗</div><div class="alert-description"><strong>${label} detected · ${escapeHtml(endpoint)}</strong><small>${formatTime(alert.started_at)} · ${alert.evidence.length} consecutive readings</small></div><div class="alert-deviation">${change}<small>${alert.observed} ${unit} observed</small></div></article>`;
+    return `<a class="alert-row alert-row-link" href="/incident?id=${encodeURIComponent(alert.id)}"><span class="incident-severity ${escapeHtml(alert.severity)}">${escapeHtml(alert.severity)}</span><div class="alert-description"><strong>${label} detected · ${escapeHtml(endpoint)}</strong><small>${formatTime(alert.started_at)} · ${alert.evidence.length} consecutive readings</small></div><div class="alert-deviation">${change}<small>${alert.observed} ${unit} observed</small></div></a>`;
   }).join("");
 }
 
@@ -211,7 +211,6 @@ $("#reset-button").addEventListener("click", async () => {
 });
 
 $("#refresh-button").addEventListener("click", loadDashboard);
-$("#view-alerts").addEventListener("click", () => $("#alerts").scrollIntoView({ behavior: "smooth" }));
 $("#service-select").addEventListener("change", (event) => {
   selectedService = event.target.value || null;
   selectedEndpoint = null;
