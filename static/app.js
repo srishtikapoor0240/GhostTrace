@@ -1,0 +1,131 @@
+const $ = (selector) => document.querySelector(selector);
+const colors = { memory: "#70d6a5", latency: "#82b8ed" };
+let toastTimer;
+
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("visible");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("visible"), 2600);
+}
+
+function formatTime(timestamp) {
+  return new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function renderSparkline(element, values, color) {
+  if (!values.length) return;
+  const width = 180, height = 50, min = Math.min(...values), max = Math.max(...values);
+  const range = max - min || 1;
+  const points = values.map((value, index) => {
+    const x = (index / Math.max(values.length - 1, 1)) * width;
+    const y = height - 4 - ((value - min) / range) * (height - 12);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  element.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none"><defs><linearGradient id="spark-fill-${element.id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".24"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs><polygon points="0,${height} ${points} ${width},${height}" fill="url(#spark-fill-${element.id})"/><polyline points="${points}" fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function renderChart(target, records, baseline, color, unit) {
+  const width = 560, height = 151, left = 38, right = 10, top = 9, bottom = 25;
+  if (!records.length) {
+    target.innerHTML = '<div class="empty-state">Waiting for telemetry samples</div>';
+    return;
+  }
+  const values = records.map((item) => item.value);
+  const min = Math.min(...values, baseline?.median ?? Infinity) * 0.92;
+  const max = Math.max(...values, baseline?.upper ?? -Infinity) * 1.08;
+  const range = max - min || 1;
+  const plotWidth = width - left - right, plotHeight = height - top - bottom;
+  const x = (index) => left + (index / Math.max(records.length - 1, 1)) * plotWidth;
+  const y = (value) => top + (1 - (value - min) / range) * plotHeight;
+  const points = values.map((value, index) => `${x(index).toFixed(1)},${y(value).toFixed(1)}`).join(" ");
+  const area = `${left},${height - bottom} ${points} ${x(values.length - 1).toFixed(1)},${height - bottom}`;
+  const grid = [0, 1, 2].map((step) => {
+    const position = top + (plotHeight / 2) * step;
+    const label = (max - ((max - min) / 2) * step).toFixed(0);
+    return `<line x1="${left}" y1="${position}" x2="${width - right}" y2="${position}" class="chart-gridline"/><text x="${left - 7}" y="${position + 3}" text-anchor="end" class="chart-axis-label">${label}</text>`;
+  }).join("");
+  const indexes = [...new Set([0, Math.floor((records.length - 1) / 2), records.length - 1])];
+  const timeLabels = indexes.map((index) => `<text x="${x(index)}" y="${height - 6}" text-anchor="${index === 0 ? "start" : index === records.length - 1 ? "end" : "middle"}" class="chart-axis-label">${formatTime(records[index].timestamp)}</text>`).join("");
+  const baselineLine = baseline ? `<line x1="${left}" y1="${y(baseline.median)}" x2="${width - right}" y2="${y(baseline.median)}" class="chart-baseline"/>` : "";
+  target.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${grid}${baselineLine}<polygon points="${area}" fill="${color}" class="chart-area"/><polyline points="${points}" stroke="${color}" class="chart-line"/>${timeLabels}<text x="3" y="12" class="chart-axis-label">${unit}</text></svg>`;
+}
+
+function renderAlerts(alerts) {
+  const list = $("#alerts-list");
+  if (!alerts.length) {
+    list.innerHTML = '<div class="empty-state"><strong>No active alerts</strong>Confirmed degradation will appear here with supporting evidence.</div>';
+    return;
+  }
+  list.innerHTML = alerts.slice(0, 4).map((alert) => {
+    const label = alert.metric === "memory_mb" ? "Memory growth" : "API latency increase";
+    const unit = alert.metric === "memory_mb" ? "MB" : "ms";
+    return `<article class="alert-row"><div class="alert-badge">↗</div><div class="alert-description"><strong>${label} detected · ${escapeHtml(alert.endpoint)}</strong><small>${formatTime(alert.started_at)} · ${alert.evidence.length} consecutive readings</small></div><div class="alert-deviation">+${alert.deviation_pct}%<small>${alert.observed} ${unit} observed</small></div></article>`;
+  }).join("");
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+}
+
+function updateMetric(valueSelector, changeSelector, chartSelector, value, baseline, unit) {
+  $(valueSelector).textContent = value == null ? "—" : Number(value).toFixed(1);
+  $(chartSelector).textContent = value == null ? "—" : `${Number(value).toFixed(1)} ${unit}`;
+  const change = baseline && baseline.median ? ((value - baseline.median) / baseline.median) * 100 : 0;
+  $(changeSelector).textContent = baseline ? `${change >= 0 ? "+" : ""}${change.toFixed(1)}%` : "warming up";
+}
+
+async function loadDashboard() {
+  try {
+    const response = await fetch("/api/dashboard", { cache: "no-store" });
+    if (!response.ok) throw new Error(`Dashboard request failed (${response.status})`);
+    const data = await response.json();
+    const memory = data.metrics.memory_mb;
+    const latency = data.metrics.latency_ms;
+    const latestMemory = memory.at(-1)?.value ?? null;
+    const latestLatency = latency.at(-1)?.value ?? null;
+    updateMetric("#memory-value", "#memory-change", "#memory-chart-current", latestMemory, data.baselines.memory_mb, "MB");
+    updateMetric("#latency-value", "#latency-change", "#latency-chart-current", latestLatency, data.baselines.latency_ms, "ms");
+    renderSparkline($("#memory-sparkline"), memory.map((item) => item.value), colors.memory);
+    renderSparkline($("#latency-sparkline"), latency.map((item) => item.value), colors.latency);
+    renderChart($("#memory-chart"), memory, data.baselines.memory_mb, colors.memory, "MB");
+    renderChart($("#latency-chart"), latency, data.baselines.latency_ms, colors.latency, "ms");
+    renderAlerts(data.alerts);
+    $("#alert-count").textContent = data.summary.alert_count;
+    $("#nav-alert-count").textContent = data.summary.alert_count;
+    $("#alerts-heading-count").textContent = data.summary.alert_count;
+    $("#alert-caption").textContent = data.summary.alert_count ? "Sustained deviations need review" : "All monitored signals look good";
+    $("#footer-status").textContent = data.summary.alert_count
+      ? `${data.summary.alert_count} active alert${data.summary.alert_count === 1 ? "" : "s"} need review`
+      : "All systems operational";
+    $("#sample-count").textContent = `${data.summary.samples} readings`;
+    $("#updated-at").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+$("#reset-button").addEventListener("click", async () => {
+  try {
+    const response = await fetch("/api/demo/reset", { method: "POST" });
+    if (!response.ok) throw new Error(`Reset failed (${response.status})`);
+    await loadDashboard();
+    showToast("Demo data restored.");
+  } catch (error) {
+    showToast(error.message);
+  }
+});
+
+$("#refresh-button").addEventListener("click", loadDashboard);
+$("#view-alerts").addEventListener("click", () => $("#alerts").scrollIntoView({ behavior: "smooth" }));
+document.querySelectorAll(".time-filter button").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelector(".time-filter .selected")?.classList.remove("selected");
+    button.classList.add("selected");
+    showToast("Time-range filtering is a placeholder in this starter model.");
+  });
+});
+
+loadDashboard();
+setInterval(loadDashboard, 5000);

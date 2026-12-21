@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1016" />
+    <title>GhostTrace — Runtime observability</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="GhostTrace home">
+        <span class="brand-mark">G</span>
+        <span>ghost<span class="brand-light">trace</span></span>
+      </a>
+      <div class="workspace-label">WORKSPACE</div>
+      <div class="workspace"><span class="workspace-dot"></span> Local environment <span class="chevron">⌄</span></div>
+      <nav aria-label="Main navigation">
+        <a class="nav-link active" href="#overview"><span class="nav-icon">◫</span> Overview</a>
+        <a class="nav-link" href="#telemetry"><span class="nav-icon">⌁</span> Telemetry</a>
+        <a class="nav-link" href="#alerts"><span class="nav-icon">♧</span> Alerts <span id="nav-alert-count" class="nav-count">0</span></a>
+        <a class="nav-link" href="#sources"><span class="nav-icon">⌘</span> Monitored sources</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="agent-card">
+          <div class="agent-card-icon">✳</div>
+          <div><strong>Collector online</strong><small>Demo telemetry active</small></div>
+          <span class="online-dot"></span>
+        </div>
+        <div class="profile"><div class="avatar">GT</div><div><strong>Local operator</strong><small>Developer access</small></div><span class="profile-menu">···</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="breadcrumbs">GhostTrace <span>/</span> <strong>Overview</strong></div>
+        <div class="topbar-actions"><span class="live-indicator"><i></i> LIVE</span><button id="refresh-button" class="icon-button" title="Refresh dashboard" aria-label="Refresh dashboard">↻</button><button id="reset-button" class="button button-muted">↺ <span>Reset demo</span></button></div>
+      </header>
+      <section class="page-content" id="overview">
+        <div class="page-heading">
+          <div><div class="eyebrow">MONITORING CENTER <span class="heading-dot"></span> DEVELOPMENT</div><h1>System overview</h1><p class="subtitle">Catch the quiet regressions before they become loud problems.</p></div>
+          <div class="last-updated">Last updated <strong id="updated-at">—</strong></div>
+        </div>
+
+        <div class="metric-cards">
+          <article class="metric-card">
+            <div class="card-top"><span>PROCESS MEMORY</span><span class="card-icon memory-icon">▥</span></div>
+            <div class="metric-value"><strong id="memory-value">—</strong><span>MB</span></div>
+            <div class="metric-foot"><span class="trend-warning">↑ <span id="memory-change">—</span></span><span>vs. learned baseline</span></div>
+            <div class="card-sparkline" id="memory-sparkline"></div>
+          </article>
+          <article class="metric-card">
+            <div class="card-top"><span>API RESPONSE TIME</span><span class="card-icon latency-icon">◷</span></div>
+            <div class="metric-value"><strong id="latency-value">—</strong><span>ms</span></div>
+            <div class="metric-foot"><span class="trend-warning">↑ <span id="latency-change">—</span></span><span>vs. learned baseline</span></div>
+            <div class="card-sparkline" id="latency-sparkline"></div>
+          </article>
+          <article class="metric-card status-card">
+            <div class="card-top"><span>ACTIVE ALERTS</span><span class="card-icon alert-icon">!</span></div>
+            <div class="metric-value"><strong id="alert-count">0</strong><span class="alert-word">need attention</span></div>
+            <div class="metric-foot"><span class="status-pulse"></span><span id="alert-caption">All monitored signals look good</span></div>
+            <div class="alert-mini-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </article>
+        </div>
+
+        <section class="panel telemetry-panel" id="telemetry">
+          <div class="panel-heading">
+            <div><div class="section-kicker">SIGNAL ANALYSIS</div><h2>Telemetry trends</h2><p>Live readings compared against the normal operating baseline.</p></div>
+            <div class="time-filter"><button class="selected">1H</button><button>6H</button><button>24H</button><button>7D</button></div>
+          </div>
+          <div class="chart-grid">
+            <article class="chart-card">
+              <div class="chart-title"><div><span class="chart-dot memory-dot"></span><strong>Process memory</strong><small>process</small></div><span class="chart-current" id="memory-chart-current">—</span></div>
+              <div id="memory-chart" class="chart" role="img" aria-label="Process memory time-series chart"></div>
+              <div class="chart-legend"><span><i class="legend-line memory-line"></i> Memory usage</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
+            </article>
+            <article class="chart-card">
+              <div class="chart-title"><div><span class="chart-dot latency-dot"></span><strong>API latency</strong><small>/api/orders</small></div><span class="chart-current" id="latency-chart-current">—</span></div>
+              <div id="latency-chart" class="chart" role="img" aria-label="API latency time-series chart"></div>
+              <div class="chart-legend"><span><i class="legend-line latency-line"></i> Response time</span><span><i class="legend-line baseline-line"></i> Baseline</span></div>
+            </article>
+          </div>
+        </section>
+
+        <div class="lower-grid">
+          <section class="panel alerts-panel" id="alerts">
+            <div class="panel-heading compact-heading"><div><div class="section-kicker">INVESTIGATION QUEUE</div><h2>Recent alerts <span id="alerts-heading-count" class="heading-count">0</span></h2></div><button class="text-button" id="view-alerts">View all <span>→</span></button></div>
+            <div id="alerts-list" class="alerts-list"></div>
+          </section>
+          <section class="panel source-panel" id="sources">
+            <div class="panel-heading compact-heading"><div><div class="section-kicker">INSTRUMENTATION</div><h2>Monitored sources</h2></div><span class="source-count">1 active</span></div>
+            <div class="source-row"><div class="source-symbol">⌘</div><div class="source-info"><strong>GhostTrace demo app</strong><small>Local process · API /api/orders</small></div><span class="source-health"><i></i> Collecting</span></div>
+            <div class="source-meta"><span>COLLECTOR STATUS</span><strong><i></i> Connected</strong></div>
+            <div class="source-meta"><span>METRICS RECEIVED</span><strong id="sample-count">—</strong></div>
+            <div class="source-meta"><span>BASELINE WINDOW</span><strong>20 recent samples</strong></div>
+            <div class="source-note"><span>i</span> Prototype uses in-memory demo data. Restarting the server clears custom readings.</div>
+          </section>
+        </div>
+        <footer class="footer"><span><i></i> <span id="footer-status">All systems operational</span></span><span>GhostTrace MVP <b>·</b> Local prototype</span></footer>
+      </section>
+    </main>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
