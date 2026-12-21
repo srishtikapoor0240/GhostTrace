@@ -1,54 +1,127 @@
 # GhostTrace
 
-**Current version: 0.1.0 — MVP starter**
+**A starter application for spotting gradual performance regressions**
 
-A small, dependency-free prototype for the GhostTrace requirements. It demonstrates memory and API-latency collection, a robust median/MAD baseline, sustained-deviation alerts, supporting evidence, and a browser dashboard.
+GhostTrace is a small, dependency-free prototype inspired by the GhostTrace Software Engineering Lab project. It demonstrates how memory and API-latency telemetry could be compared with a learned baseline to highlight sustained performance changes.
+
+> **Prototype notice:** The current version uses generated demo readings. It does not monitor your Mac or instrument a real application automatically. It is an educational baseline, not a production APM or security product.
+
+## What it demonstrates
+
+- A local web dashboard with memory and API-latency charts.
+- An HTTP API that accepts memory and latency readings.
+- A median/MAD baseline calculated from recent historical samples.
+- Alerts for sustained readings above the baseline, with the readings attached as evidence.
+- Input validation and tests for baseline and alert behaviour.
+
+The demo data intentionally includes sustained memory growth and latency spikes so the dashboard has examples to display immediately.
+
+## Requirements
+
+- Python 3.9 or newer
+- macOS, Linux, or Windows
+- No third-party Python packages
 
 ## Run locally
 
-Requires Python 3.9 or newer; no packages need to be installed.
+From Terminal, change to the project directory and start the server:
 
 ```bash
+cd /path/to/GhostTrace
 python3 ghosttrace.py
 ```
 
-Open [http://127.0.0.1:8000](http://127.0.0.1:8000). The dashboard loads representative demo telemetry and flags sustained memory and latency increases. Use **Reset demo** to restore the initial sample data. Readings are held in memory and disappear when the server stops.
+For example, if the project is in your Documents folder:
 
-## API
-
-`POST /api/metrics` records one reading:
-
-```json
-{
-  "metric": "latency_ms",
-  "value": 148.2,
-  "endpoint": "/api/orders",
-  "status_code": 200,
-  "response_bytes": 842
-}
+```bash
+cd "$HOME/Documents/GhostTrace"
+python3 ghosttrace.py
 ```
 
-`metric` must be `memory_mb` or `latency_ms`; `value` must be finite and non-negative. `endpoint` is optional (defaults to `process` for memory and `/unknown` for latency). Status and response-size fields are optional.
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in a browser. The page refreshes its dashboard data every five seconds. The server prints a request log for each browser request; a `200` response means the request succeeded. Stop the server with **Control-C** in Terminal.
 
-- `GET /api/dashboard` returns chart series, current baselines, summary values, and alerts.
-- `GET /api/metrics` returns recent metric readings.
-- `GET /api/alerts` returns alert records and their supporting readings.
-- `POST /api/demo/reset` restores the demo dataset.
+If port `8000` is already in use, stop the other process using it before starting GhostTrace.
 
-The starter learns a median/MAD profile from up to 20 preceding samples. It raises one alert when three consecutive readings exceed the learned baseline by at least 30% (or three median absolute deviations, whichever is larger). These are initial demonstration defaults, not production-calibrated thresholds.
+## How the prototype works
 
-## Tests
+1. **Demo telemetry is created at startup.** The server creates sample readings for process memory (`memory_mb`) and the example endpoint `/api/orders` (`latency_ms`). These are synthetic data, not measurements from a target app.
+2. **Readings are stored in memory.** Data is lost when the server stops. The dashboard requests a summary from `/api/dashboard`.
+3. **A baseline is calculated.** For a metric/endpoint series, GhostTrace uses up to 20 preceding readings. It calculates the median and median absolute deviation (MAD). The upper bound is the median plus the greater of `3 × MAD` or `30%` of the median.
+4. **Sustained deviations create alerts.** The latest three readings must all be above that upper bound. An alert includes the metric, endpoint, time window, baseline, deviation, and the three supporting readings. A single isolated spike does not create an alert.
+
+These detection settings are fixed demonstration defaults. They have not been calibrated against real application traffic and do not establish the root cause of a performance issue.
+
+## Send a reading
+
+With the server running, use another Terminal window:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/metrics \
+  -H "Content-Type: application/json" \
+  -d '{
+    "metric": "latency_ms",
+    "value": 148.2,
+    "endpoint": "/api/orders",
+    "status_code": 200,
+    "response_bytes": 842
+  }'
+```
+
+For a memory sample, use `"metric": "memory_mb"` and an endpoint such as `"process"`. Accepted metrics are `memory_mb` and `latency_ms`; `value` must be a finite, non-negative number. The optional endpoint defaults to `process` for memory and `/unknown` for latency. Optional `status_code` and `response_bytes` values are validated.
+
+This request manually submits a sample; it does not connect or instrument a real application.
+
+## HTTP API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/` | Dashboard |
+| `GET` | `/api/dashboard` | Chart series, baselines, alerts, and summary |
+| `GET` | `/api/metrics` | Recent metric readings |
+| `GET` | `/api/alerts` | Alerts and supporting evidence |
+| `POST` | `/api/metrics` | Validate and record one metric reading |
+| `POST` | `/api/demo/reset` | Restore the generated demo data |
+
+Invalid metric requests return HTTP `400` with an error message. The server binds to `127.0.0.1` by default, so it is intended for local development.
+
+## Run tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-## Scope and next steps
+## Project layout
 
-This is a Sprint 1–4 foundation, not a production monitoring agent. The API can accept readings, but it does not yet instrument a target application, persist history, authenticate users, or provide production-grade alert lifecycle management. The next increment should add framework middleware for a chosen target app, durable storage, configuration, and endpoint-level investigation views. It does not claim to identify a defect's exact root cause.
+```text
+GhostTrace/
+├── ghosttrace.py          # HTTP server, in-memory store, baseline, and alert logic
+├── static/
+│   ├── index.html         # Dashboard markup
+│   ├── app.js             # Dashboard rendering and API polling
+│   └── styles.css         # Dashboard styling
+└── tests/
+    └── test_ghosttrace.py # Baseline, anomaly, and input validation tests
+```
 
-## Versions
+## Current scope and next increments
 
-- **0.1.0** — Initial runnable MVP: demo telemetry, API ingestion, baseline calculation, sustained anomaly alerts, dashboard, and tests.
+Implemented in this starter:
 
-Future releases should update this section and the version when a meaningful feature is completed, run the tests, then commit and push the change. GitHub does not automatically receive local changes; each update needs an explicit push.
+- Generated demo memory and API-latency readings.
+- Manual metric ingestion API.
+- Baseline calculation and sustained-deviation alerts.
+- Dashboard visualizations and alert evidence.
+
+Not implemented yet:
+
+- Automatic instrumentation of a Node.js, Python, Java, or other target application.
+- Durable storage, user authentication/authorization, configurable thresholds, or alert resolution.
+- Production-grade telemetry delivery, retention, privacy controls, or overhead measurement.
+
+Reasonable next increments are to add middleware for one selected framework, persist telemetry (for example, in SQLite for a local prototype), make monitoring and alert settings configurable, and test the detector against representative workloads. Avoid sending credentials, request bodies, or other sensitive values as telemetry.
+
+## Version
+
+**0.1.0 — Baseline MVP.** Demonstrates synthetic telemetry, manual ingestion, baseline calculation, sustained anomaly alerts, dashboard views, and focused tests.
+
+Update the version and this README when behavior or setup changes. Run the tests before committing a change. Publishing updates to GitHub requires an explicit `git push`.
